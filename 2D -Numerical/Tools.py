@@ -1,5 +1,5 @@
 #This file contains the followig functions:
-# solve_forward_2D(D, U, T, Nt, dx, dy, xy0, S=None)
+# solve_forward_2D(D_x, D_y, U_x, U_y, T, Nt, dx, dy, xy0, S=None)
 # find_frame(x,y) <- for plotting and animation
 # plot_snapshots(c, x, y, T, frame)
 # animate_3D(c, x, y, T, frame, interval_ms=100, frame_skip=10)
@@ -10,19 +10,22 @@ import scipy.sparse as sp
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation
 
-def solve_forward_2D(D, Ux, Uy, T, Nt, dx, dy, xy0, S=None):
+def solve_forward_2D(functDx, functDy, functUx, functUy, T, Nt, dx, dy, xy0, S=None):
     """
     Solve a 2D advection-diffusion step forward in time on an (nx, ny) grid.
 
     INPUTS:
-    D   : diffusion coefficient
-    Ux   : x-diriection advection velocity
-    Uy   : y-diriection advection velocity
+    Dx  : x-direction diffusion coefficient; a scalar or function of time
+    Dy  : y-direction diffusion coefficient; a scalar or function of time
+    Ux  : x-direction advection velocity; a scalar or function of time
+    Uy  : y-direction advection velocity; a scalar or function of time
     T   : total simulation time
     Nt  : number of time steps
     dx  : grid spacing in x
     dy  : grid spacing in y
     xy0 : 2D initial condition array of shape (nx, ny)
+    S   : optional function of time returning a source array shaped like xy0
+    Time-dependent coefficients are evaluated at the start of each time step.
 
     OUTPUTS:
     c   : solution array of shape (Nt + 1, nx, ny), or None if unstable
@@ -34,52 +37,56 @@ def solve_forward_2D(D, Ux, Uy, T, Nt, dx, dy, xy0, S=None):
     nx, ny = xy0.shape
     dt = T / Nt
     if S is None:
-            S = lambda t: np.zeros_like(xy0)
-    ax = D * dt / (dx ** 2)
-    ay = D * dt / (dy ** 2)
-    bx = Ux * dt / (2.0 * dx)
-    by = Uy * dt / (2.0 * dy)
+        S = lambda t: np.zeros_like(xy0)
 
-    # Explicit stability checks (diffusion CFL + central-difference advection bound)
-    if ax + ay > 0.5 or abs(bx) > ax or abs(by) > ay:
-        print(f"UNSTABLE: ax={ax:.4g}, ay={ay:.4g}, bx={bx:.4g}, by={by:.4g}")
-        return None
-
-    # deal with x and y seperatelt, these are still stored in c[k] as (x,y) arrays for all timesteps in 
-    # 1D operators for x (size nx) and y (size ny)
-    # Using central difference for advection + 2nd-order central difference for diffusion
-    #
-    #
-    Lx = sp.diags(
-        [ax + bx, -2.0 * ax, ax - bx],
-        offsets=[-1, 0, 1],
-        shape=(nx, nx),
-        format="csr",
-    )
-    Ly = sp.diags(
-        [ay + by, -2.0 * ay, ay - by],
-        offsets=[-1, 0, 1],
-        shape=(ny, ny),
-        format="csr",
-    )
-
-    Ix = sp.eye(nx, format="csr")
-    Iy = sp.eye(ny, format="csr")
-
-    # 2D transition matrix on flattened state of length nx * ny: c_{n+1} = A @ c_n
-    # kron is the Kronecker product, which is used to construct the 2D operator from the 1D operators
-    A = sp.eye(nx * ny, format="csr") + sp.kron(Lx, Iy, format="csr") + sp.kron(Ix, Ly, format="csr")
+    def coefficient_at_time(coeffFunct, time,):
+        value = coeffFunct(time)
+        value = np.asarray(value, dtype=float)
+    
+        return float(value)
 
     c = np.zeros((Nt + 1, nx, ny), dtype=float)
     c[0] = xy0
 
     state = xy0.ravel().copy()
+    Ix = sp.eye(nx, format="csr")
+    Iy = sp.eye(ny, format="csr")
     for i in range(Nt):
+        time = i * dt
+        Dx = coefficient_at_time(functDx, time)
+        Dy = coefficient_at_time(functDy, time)
+        Ux = coefficient_at_time(functUx, time)
+        Uy = coefficient_at_time(functUy, time)
+
+        ax = Dx * dt / (dx ** 2)
+        ay = Dy * dt / (dy ** 2)
+        bx = Ux * dt / (2.0 * dx)
+        by = Uy * dt / (2.0 * dy)
+
+        # Check stability at every step because coefficients may change over time.
+        if ax + ay > 0.5 or abs(bx) > ax or abs(by) > ay:
+            print(f"UNSTABLE at t={time:.4g}: ax={ax:.4g}, ay={ay:.4g}, bx={bx:.4g}, by={by:.4g}")
+            return None
+
+        Lx = sp.diags(
+            [ax + bx, -2.0 * ax, ax - bx],
+            offsets=[-1, 0, 1],
+            shape=(nx, nx),
+            format="csr",
+        )
+        Ly = sp.diags(
+            [ay + by, -2.0 * ay, ay - by],
+            offsets=[-1, 0, 1],
+            shape=(ny, ny),
+            format="csr",
+        )
+        A = sp.eye(nx * ny, format="csr") + sp.kron(Lx, Iy, format="csr") + sp.kron(Ix, Ly, format="csr")
+
         state = A @ state
-        #the reshape changes it to a 2D array of shape (nx, ny) for the BC implementation
         state = state.reshape((nx, ny))
 
-        source_t = np.asarray(S(i * dt), dtype=float)
+        #source term
+        source_t = np.asarray(S(time), dtype=float)
         if source_t.shape != xy0.shape:
             raise ValueError("S(t) must have the same shape as xy0")
         state += dt * source_t
