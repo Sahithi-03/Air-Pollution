@@ -10,12 +10,12 @@ import scipy.sparse as sp
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation
 
-def solve_forward_2D(D, Ux, Uy, T, Nt, dx, dy, xy0):
+def solve_forward_2D_xy(D, Ux, Uy, T, Nt, dx, dy, xy0, S=None):
     """
     Solve a 2D advection-diffusion step forward in time on an (nx, ny) grid.
 
     INPUTS:
-    D   : diffusion coefficient 
+    D   : diffusion coefficient
     Ux   : x-diriection advection velocity
     Uy   : y-diriection advection velocity
     T   : total simulation time
@@ -33,8 +33,8 @@ def solve_forward_2D(D, Ux, Uy, T, Nt, dx, dy, xy0):
     xy0 = np.asarray(xy0, dtype=float)
     nx, ny = xy0.shape
     dt = T / Nt
-
-    #these now change at each timestep. 
+    if S is None:
+            S = lambda t: np.zeros_like(xy0)
     ax = D * dt / (dx ** 2)
     ay = D * dt / (dy ** 2)
     bx = Ux * dt / (2.0 * dx)
@@ -78,6 +78,11 @@ def solve_forward_2D(D, Ux, Uy, T, Nt, dx, dy, xy0):
         state = A @ state
         #the reshape changes it to a 2D array of shape (nx, ny) for the BC implementation
         state = state.reshape((nx, ny))
+
+        source_t = np.asarray(S(i * dt), dtype=float)
+        if source_t.shape != xy0.shape:
+            raise ValueError("S(t) must have the same shape as xy0")
+        state += dt * source_t
         #BC's
         state[0, :] = 0.0
         state[-1, :] = 0.0
@@ -86,6 +91,91 @@ def solve_forward_2D(D, Ux, Uy, T, Nt, dx, dy, xy0):
 
         c[i + 1] = state
         state = state.ravel()   
+        # flatten it again for the next A @ state
+
+    return c
+
+def solve_forward_2D(D, U, T, Nt, dx, dy, xy0, S=None):
+    """
+    Solve a 2D advection-diffusion step forward in time on an (nx, ny) grid.
+
+    INPUTS:
+    D   : diffusion coefficient
+    U   : constant advection velocity
+    T   : total simulation time
+    Nt  : number of time steps
+    dx  : grid spacing in x
+    dy  : grid spacing in y
+    xy0 : 2D initial condition array of shape (nx, ny)
+    S   : Source term
+
+    OUTPUTS:
+    c   : solution array of shape (Nt + 1, nx, ny), or None if unstable
+    """
+    if xy0 is None:
+        raise ValueError("xy0 must be a 2D numpy array of initial conditions, not None. This could be a result of a previous simulation...")
+
+    xy0 = np.asarray(xy0, dtype=float)
+    nx, ny = xy0.shape
+    dt = T / Nt
+    if S is None:
+        S = lambda t: np.zeros_like(xy0)
+    ax = D * dt / (dx ** 2)
+    ay = D * dt / (dy ** 2)
+    bx = U * dt / (2.0 * dx)
+    by = U * dt / (2.0 * dy)
+
+    # Explicit stability checks (diffusion CFL + central-difference advection bound)
+    if ax + ay > 0.5 or abs(bx) > ax or abs(by) > ay:
+        print(f"UNSTABLE: ax={ax:.4g}, ay={ay:.4g}, bx={bx:.4g}, by={by:.4g}")
+        return None
+
+    # deal with x and y seperatelt, these are still stored in c[k] as (x,y) arrays for all timesteps in
+    # 1D operators for x (size nx) and y (size ny)
+    # Using central difference for advection + 2nd-order central difference for diffusion
+    #
+    #
+    Lx = sp.diags(
+        [ax + bx, -2.0 * ax, ax - bx],
+        offsets=[-1, 0, 1],
+        shape=(nx, nx),
+        format="csr",
+    )
+    Ly = sp.diags(
+        [ay + by, -2.0 * ay, ay - by],
+        offsets=[-1, 0, 1],
+        shape=(ny, ny),
+        format="csr",
+    )
+
+    Ix = sp.eye(nx, format="csr")
+    Iy = sp.eye(ny, format="csr")
+
+    # 2D transition matrix on flattened state of length nx * ny: c_{n+1} = A @ c_n
+    # kron is the Kronecker product, which is used to construct the 2D operator from the 1D operators
+    A = sp.eye(nx * ny, format="csr") + sp.kron(Lx, Iy, format="csr") + sp.kron(Ix, Ly, format="csr")
+
+    c = np.zeros((Nt + 1, nx, ny), dtype=float)
+    c[0] = xy0
+
+    state = xy0.ravel().copy()
+    for i in range(Nt):
+        state = A @ state
+        #the reshape changes it to a 2D array of shape (nx, ny) for the BC implementation
+        state = state.reshape((nx, ny))
+        #source contribution
+        source_t = np.asarray(S(i * dt), dtype=float)
+        if source_t.shape != xy0.shape:
+            raise ValueError("S(t) must have the same shape as xy0")
+        state += dt * source_t
+        #BC's
+        state[0, :] = 0.0
+        state[-1, :] = 0.0
+        state[:, 0] = 0.0
+        state[:, -1] = 0.0
+
+        c[i + 1] = state
+        state = state.ravel()
         # flatten it again for the next A @ state
 
     return c
@@ -113,7 +203,6 @@ def plot_snapshots(c, x, y, T, frame):
 
     fig.colorbar(im, ax=axes, label="Concentration c")
     plt.show()
-
 def find_frame(x,y):
     """
         Return [xmin, xmax, ymin, ymax] covering the central fifth of the domain.
@@ -123,6 +212,7 @@ def find_frame(x,y):
     xhalf = (x[-1] - x[0]) / 10.0
     yhalf = (y[-1] - y[0]) / 10.0
     return [xmid - xhalf, xmid + xhalf, ymid - yhalf, ymid + yhalf]
+
 
 def animate_3D(c, x, y, T, frame, interval_ms=100, frame_skip=10):
     """Animate the concentration surface over time within frame."""
