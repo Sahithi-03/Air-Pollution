@@ -1,0 +1,33 @@
+\begin{thebibliography}{1}
+
+\bibitem{Diffusion}
+G.~Fulford and P.~Broadbridge.
+\newblock {\em Industrial Mathematics: Case Studies in the Diffusion of Heat and Matter}.
+\newblock Cambridge University Press, 2002.
+
+\bibitem{Diffusion1}
+J.~M.~A. M{\'a}rquez, M.~A.~M. Boh{\'o}rques, and S.~G. Melgar.
+\newblock Ground thermal diffusivity calculation by direct soil temperature measurement: Application to very low enthalpy geothermal energy systems.
+\newblock {\em Sensors}, 16:306, 2016.
+
+\bibitem{Diffusion2}
+J.~Busby.
+\newblock Thermal conductivity and diffusivity estimations for shallow geothermal systems.
+\newblock {\em Quarterly Journal of Engineering Geology and Hydrogeology}, 49(2):138--146, 2016.
+
+\bibitem{NOAA}
+{National Oceanic and Atmospheric Administration}.
+\newblock Noaa climate reference network quality controlled datasets.
+\newblock Data retrieved from \url{https://www.ncei.noaa.gov/pub/data/uscrn/products/hourly02/2020/CRNH0203-2020-ME_Old_Town_2_W.txt}, accessed 2021-08-31.
+
+\bibitem{Numerics}
+H.~P. Langtangen and S.~Linge.
+\newblock {\em Finite Difference Computing with PDEs: A Modern Software Approach}.
+\newblock Springer Nature, 2017.
+
+\bibitem{Oenology}
+L.~Cadeddu, A.~Cauli, and S.~De~Marchi.
+\newblock Mathematics and oenology: Exploring an unlikely pairing.
+\newblock 2020.
+
+\end{thebibliography}
