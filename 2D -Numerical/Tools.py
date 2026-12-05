@@ -10,7 +10,7 @@ import scipy.sparse as sp
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation
 
-def solve_forward_2D(functDx, functDy, functUx, functUy, T, Nt, dx, dy, xy0, S=None):
+def solve_forward_2D(functDx, functDy, functUx, functUy, T, Nt, dx, dy, Nx = None, Ny = None, xy0 = None, S=None):
     """
     Solve a 2D advection-diffusion step forward in time on an (nx, ny) grid.
 
@@ -23,6 +23,8 @@ def solve_forward_2D(functDx, functDy, functUx, functUy, T, Nt, dx, dy, xy0, S=N
     Nt  : number of time steps
     dx  : grid spacing in x
     dy  : grid spacing in y
+    Nx  : number of grid points in x
+    Ny  : number of grid points in y
     xy0 : 2D initial condition array of shape (nx, ny)
     S   : optional function of time returning a source array shaped like xy0
     Time-dependent coefficients are evaluated at the start of each time step.
@@ -30,9 +32,10 @@ def solve_forward_2D(functDx, functDy, functUx, functUy, T, Nt, dx, dy, xy0, S=N
     OUTPUTS:
     c   : solution array of shape (Nt + 1, nx, ny), or None if unstable
     """
-    if xy0 is None:
-        raise ValueError("xy0 must be a 2D numpy array of initial conditions, not None. This could be a result of a previous simulation...")
-
+    if xy0 is None and S is None:
+        raise ValueError("cant have no initial condition and no source term")
+    elif xy0 is None and S is not None:
+        xy0 = np.zeros((Nx, Ny), dtype=float)
     xy0 = np.asarray(xy0, dtype=float)
     nx, ny = xy0.shape
     dt = T / Nt
@@ -64,9 +67,15 @@ def solve_forward_2D(functDx, functDy, functUx, functUy, T, Nt, dx, dy, xy0, S=N
         by = Uy * dt / (2.0 * dy)
 
         # Check stability at every step because coefficients may change over time.
-        if ax + ay > 0.5 or abs(bx) > ax or abs(by) > ay:
-            print(f"UNSTABLE at t={time:.4g}: ax={ax:.4g}, ay={ay:.4g}, bx={bx:.4g}, by={by:.4g}")
-            return None
+        if ax + ay > 0.5:
+            raise RuntimeError(f"Unstable at t={time:.4g}: ax+ay={ax+ay:.4g} > 0.5")
+        # 2(bx^2/ax + by^2/ay) <= 1, written without division
+        if (bx != 0 and ax == 0) or (by != 0 and ay == 0) or \
+           2 * ((bx**2 / ax if ax else 0) + (by**2 / ay if ay else 0)) > 1:
+            raise RuntimeError(f"Unstable (advection-dominated) at t={time:.4g}")
+        if abs(bx) > ax or abs(by) > ay:
+            print(f"Warning t={time:.4g}: cell Peclet > 2, oscillations possible")
+
 
         Lx = sp.diags(
             [ax + bx, -2.0 * ax, ax - bx],
@@ -109,7 +118,15 @@ def plot_snapshots(c, x, y, T, frame):
     """
     indices = [10, len(c) // 2, len(c) - 1]
     times = np.linspace(0.0, T, len(c))
-    vmin, vmax = c.min(), c.max()
+    x_mask = (x >= frame[0]) & (x <= frame[1])
+    y_mask = (y >= frame[2]) & (y <= frame[3])
+    visible_c = c[:, x_mask, :][:, :, y_mask]
+    mean = float(np.mean(visible_c))
+    std = float(np.std(visible_c))
+    vmin = mean - std
+    vmax = mean + std
+    if vmin == vmax:
+        vmax = vmin + 1.0
 
     fig, axes = plt.subplots(1, len(indices), figsize=(14, 4), constrained_layout=True)
     for ax_plot, idx in zip(axes, indices):
@@ -125,6 +142,7 @@ def plot_snapshots(c, x, y, T, frame):
 
     fig.colorbar(im, ax=axes, label="Concentration c")
     plt.show()
+
 def find_frame(x,y):
     """
         Return [xmin, xmax, ymin, ymax] covering the central fifth of the domain.
@@ -134,7 +152,6 @@ def find_frame(x,y):
     xhalf = (x[-1] - x[0]) / 10.0
     yhalf = (y[-1] - y[0]) / 10.0
     return [xmid - xhalf, xmid + xhalf, ymid - yhalf, ymid + yhalf]
-
 
 def animate_3D(c, x, y, T, frame, interval_ms=100, frame_skip=10):
     """Animate the concentration surface over time within frame."""
@@ -150,8 +167,10 @@ def animate_3D(c, x, y, T, frame, interval_ms=100, frame_skip=10):
     X, Y = np.meshgrid(x_view, y_view, indexing="ij")
     Z = c[:, x_mask, :][:, :, y_mask]
     times = np.linspace(0.0, T, len(c))
-    z_min = min(0.0, float(Z.min()))
-    z_max = float(Z.max())
+    mean = float(np.mean(Z))
+    std = float(np.std(Z))
+    z_min = mean - 2.0 * std
+    z_max = mean + 2.0 * std
     if z_min == z_max:
         z_max = z_min + 1.0
 
