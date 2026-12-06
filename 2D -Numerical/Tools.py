@@ -8,6 +8,7 @@
 import numpy as np
 import scipy.sparse as sp
 import matplotlib.pyplot as plt
+from pathlib import Path
 from matplotlib.animation import FuncAnimation
 
 def solve_forward_2D(functDx, functDy, functUx, functUy, T, Nt, dx, dy, Nx = None, Ny = None, xy0 = None, S=None):
@@ -166,8 +167,11 @@ def find_frame(x,y):
     yhalf = (y[-1] - y[0]) / 10.0
     return [xmid - xhalf, xmid + xhalf, ymid - yhalf, ymid + yhalf]
 
-def animate_3D(c, x, y, T, frame, interval_ms=100, frame_skip=10, z_min=None, z_max=None, town=None):
-    """Animate the concentration surface with a surface-following town overlay."""
+def animate_3D(
+    c, x, y, T, frame, interval_ms=100, frame_skip=10, z_min=None, z_max=None,
+    town=None, snapshot_time=None, snapshot_stem=None,
+):
+    """Animate the concentration surface and optionally save a static frame."""
 
     #we have to mask the points for 3d or the surface plot spills out
     x_mask = (x >= frame[0]) & (x <= frame[1])
@@ -180,6 +184,10 @@ def animate_3D(c, x, y, T, frame, interval_ms=100, frame_skip=10, z_min=None, z_
     X, Y = np.meshgrid(x_view, y_view, indexing="ij")
     Z = c[:, x_mask, :][:, :, y_mask]
     times = np.linspace(0.0, T, len(c))
+    if (snapshot_time is None) != (snapshot_stem is None):
+        raise ValueError("snapshot_time and snapshot_stem must be provided together")
+    if snapshot_time is not None and not 0.0 <= snapshot_time <= T:
+        raise ValueError("snapshot_time must fall within the simulated time span")
     mean = float(np.mean(Z))
     std = float(np.std(Z))
     if z_min is None:
@@ -329,6 +337,12 @@ def animate_3D(c, x, y, T, frame, interval_ms=100, frame_skip=10, z_min=None, z_
     anim = FuncAnimation(
         fig, update, frames=frame_indices, interval=interval_ms, blit=False
     )
+    if snapshot_stem is not None:
+        snapshot_index = int(np.argmin(np.abs(times - snapshot_time)))
+        update(snapshot_index)
+        snapshot_stem = Path(snapshot_stem)
+        fig.savefig(snapshot_stem.with_suffix(".pdf"), bbox_inches="tight")
+        fig.savefig(snapshot_stem.with_suffix(".png"), dpi=300, bbox_inches="tight")
     plt.close(fig)
     return anim
 
