@@ -35,17 +35,21 @@ def solve_forward_2D(functDx, functDy, functUx, functUy, T, Nt, dx, dy, Nx = Non
     if xy0 is None and S is None:
         raise ValueError("cant have no initial condition and no source term")
     elif xy0 is None and S is not None:
-        xy0 = np.zeros((Nx, Ny), dtype=float)
+        if Nx is None or Ny is None:
+            raise ValueError("Nx and Ny must be specified if xy0 is None")
+        else:
+            xy0 = np.zeros((Nx, Ny), dtype=float)
+    if S is None:
+        S = lambda t: np.zeros_like(xy0)
+
+    #setup some params
     xy0 = np.asarray(xy0, dtype=float)
     nx, ny = xy0.shape
     dt = T / Nt
-    if S is None:
-        S = lambda t: np.zeros_like(xy0)
 
     def coefficient_at_time(coeffFunct, time,):
         value = coeffFunct(time)
         value = np.asarray(value, dtype=float)
-    
         return float(value)
 
     c = np.zeros((Nt + 1, nx, ny), dtype=float)
@@ -111,20 +115,28 @@ def solve_forward_2D(functDx, functDy, functUx, functUy, T, Nt, dx, dy, Nx = Non
 
     return c
 
-def plot_snapshots(c, x, y, T, frame):
+
+def plot_snapshots(c, x, y, T, frame, release_duration=None):
     """
-    Plot initial, midpoint, and final concentration fields side by side.
+    Plot concentration fields at the start, release end, and final time.
     frame is [xmin, xmax, ymin, ymax] for the plot limits
     """
-    indices = [10, len(c) // 2, len(c) - 1]
-    times = np.linspace(0.0, T, len(c))
+    dt = T / (len(c) - 1)
+    if release_duration is None:
+        indices = [0, len(c) // 2, len(c) - 1]
+    else:
+        release_index = int(round(release_duration / dt))
+        if not 0 <= release_index < len(c):
+            raise ValueError("release_duration must fall within the simulated time span")
+        indices = [0, release_index, len(c) - 1]
+    times = np.arange(len(c)) * dt
     x_mask = (x >= frame[0]) & (x <= frame[1])
     y_mask = (y >= frame[2]) & (y <= frame[3])
     visible_c = c[:, x_mask, :][:, :, y_mask]
     mean = float(np.mean(visible_c))
     std = float(np.std(visible_c))
-    vmin = mean - std
-    vmax = mean + std
+    vmin = mean - 2*std
+    vmax = mean + 2*std
     if vmin == vmax:
         vmax = vmin + 1.0
 
