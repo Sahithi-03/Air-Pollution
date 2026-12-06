@@ -167,7 +167,7 @@ def find_frame(x,y):
     return [xmid - xhalf, xmid + xhalf, ymid - yhalf, ymid + yhalf]
 
 def animate_3D(c, x, y, T, frame, interval_ms=100, frame_skip=10, z_min=None, z_max=None, town=None):
-    """Animate the concentration surface and track the town center on it."""
+    """Animate the concentration surface with a surface-following town overlay."""
 
     #we have to mask the points for 3d or the surface plot spills out
     x_mask = (x >= frame[0]) & (x <= frame[1])
@@ -191,15 +191,24 @@ def animate_3D(c, x, y, T, frame, interval_ms=100, frame_skip=10, z_min=None, z_
 
     fig = plt.figure(figsize=(8, 6))
     ax = fig.add_subplot(111, projection="3d")
+    if town is not None:
+        ax.computed_zorder = False
     ax.set_xlabel("x")
     ax.set_ylabel("y")
     ax.set_zlabel("c(x, y, t)")
     ax.set_xlim(frame[0], frame[1])
     ax.set_ylim(frame[2], frame[3])
-    ax.set_zlim(z_min, z_max)
+    town_offset = max(
+        (z_max - z_min) * 0.02,
+        np.finfo(float).eps * max(1.0, abs(z_max)),
+    ) if town is not None else 0.0
+    ax.set_zlim(z_min, z_max + town_offset)
     ax.set_title(f"Concentration at t = {times[0]:.2f}")
 
     town_indices = None
+    town_surface_x = None
+    town_surface_y = None
+    town_surface_values = None
     if town is not None:
         xmin, xmax, ymin, ymax = town
         if xmin > xmax or ymin > ymax:
@@ -212,14 +221,72 @@ def animate_3D(c, x, y, T, frame, interval_ms=100, frame_skip=10, z_min=None, z_
             int(np.argmin(np.abs(x_view - town_center_x))),
             int(np.argmin(np.abs(y_view - town_center_y))),
         )
+        town_x_mask = (x_view >= xmin) & (x_view <= xmax)
+        town_y_mask = (y_view >= ymin) & (y_view <= ymax)
+        if np.count_nonzero(town_x_mask) >= 2 and np.count_nonzero(town_y_mask) >= 2:
+            town_surface_x, town_surface_y = np.meshgrid(
+                x_view[town_x_mask], y_view[town_y_mask], indexing="ij"
+            )
+            town_surface_values = Z[:, town_x_mask, :][:, :, town_y_mask]
 
-    surface = [ax.plot_surface(X, Y, Z[0], cmap="viridis", vmin=z_min, vmax=z_max)]
+    surface = [ax.plot_surface(
+        X, Y, Z[0], cmap="viridis", vmin=z_min, vmax=z_max, zorder=1
+    )]
+    town_surface = [None]
+    town_outline_lines = []
     town_marker = [None]
 
-    def draw_town_marker(frame_idx):
+    def draw_town_highlight(frame_idx):
         town_x_index, town_y_index = town_indices
-        marker_z = float(np.clip(Z[frame_idx, town_x_index, town_y_index], z_min, z_max))
-        return ax.scatter(
+        if town_surface_values is not None:
+            highlighted_z = np.clip(town_surface_values[frame_idx], z_min, z_max) + town_offset
+            town_surface[0] = ax.plot_surface(
+                town_surface_x,
+                town_surface_y,
+                highlighted_z,
+                color="red",
+                alpha=0.45,
+                shade=False,
+                edgecolor="red",
+                linewidth=1.2,
+                zorder=2,
+            )
+            town_outline_lines.extend(ax.plot(
+                town_surface_x[:, 0],
+                town_surface_y[:, 0],
+                highlighted_z[:, 0],
+                color="red",
+                linewidth=2,
+                zorder=3,
+            ))
+            town_outline_lines.extend(ax.plot(
+                town_surface_x[-1, :],
+                town_surface_y[-1, :],
+                highlighted_z[-1, :],
+                color="red",
+                linewidth=2,
+                zorder=3,
+            ))
+            town_outline_lines.extend(ax.plot(
+                town_surface_x[::-1, -1],
+                town_surface_y[::-1, -1],
+                highlighted_z[::-1, -1],
+                color="red",
+                linewidth=2,
+                zorder=3,
+            ))
+            town_outline_lines.extend(ax.plot(
+                town_surface_x[0, ::-1],
+                town_surface_y[0, ::-1],
+                highlighted_z[0, ::-1],
+                color="red",
+                linewidth=2,
+                zorder=3,
+            ))
+        marker_z = float(
+            np.clip(Z[frame_idx, town_x_index, town_y_index], z_min, z_max) + town_offset
+        )
+        town_marker[0] = ax.scatter(
             [x_view[town_x_index]],
             [y_view[town_y_index]],
             [marker_z],
@@ -229,20 +296,29 @@ def animate_3D(c, x, y, T, frame, interval_ms=100, frame_skip=10, z_min=None, z_
             marker="o",
             s=70,
             depthshade=False,
+            zorder=4,
         )
 
     if town_indices is not None:
-        town_marker[0] = draw_town_marker(0)
+        draw_town_highlight(0)
 
     def update(frame_idx):
         surface[0].remove()
         surface[0] = ax.plot_surface(
-            X, Y, Z[frame_idx], cmap="viridis", vmin=z_min, vmax=z_max
+            X, Y, Z[frame_idx], cmap="viridis", vmin=z_min, vmax=z_max, zorder=1
         )
         artists = [surface[0]]
         if town_marker[0] is not None:
+            if town_surface[0] is not None:
+                town_surface[0].remove()
+            for line in town_outline_lines:
+                line.remove()
+            town_outline_lines.clear()
             town_marker[0].remove()
-            town_marker[0] = draw_town_marker(frame_idx)
+            draw_town_highlight(frame_idx)
+            if town_surface[0] is not None:
+                artists.append(town_surface[0])
+            artists.extend(town_outline_lines)
             artists.append(town_marker[0])
         ax.set_title(f"Concentration at t = {times[frame_idx]:.2f}")
         return tuple(artists)
