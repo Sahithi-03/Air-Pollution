@@ -39,6 +39,7 @@ def solve_forward_2D(functDx, functDy, functUx, functUy, T, Nt, dx, dy, Nx = Non
             raise ValueError("Nx and Ny must be specified if xy0 is None")
         else:
             xy0 = np.zeros((Nx, Ny), dtype=float)
+            xy0 = S(0)  # initial condition is the source at t=0
     if S is None:
         S = lambda t: np.zeros_like(xy0)
 
@@ -165,8 +166,8 @@ def find_frame(x,y):
     yhalf = (y[-1] - y[0]) / 10.0
     return [xmid - xhalf, xmid + xhalf, ymid - yhalf, ymid + yhalf]
 
-def animate_3D(c, x, y, T, frame, interval_ms=100, frame_skip=10):
-    """Animate the concentration surface over time within frame."""
+def animate_3D(c, x, y, T, frame, interval_ms=100, frame_skip=10, z_min=None, z_max=None, town=None):
+    """Animate the concentration surface and track the town center on it."""
 
     #we have to mask the points for 3d or the surface plot spills out
     x_mask = (x >= frame[0]) & (x <= frame[1])
@@ -181,10 +182,12 @@ def animate_3D(c, x, y, T, frame, interval_ms=100, frame_skip=10):
     times = np.linspace(0.0, T, len(c))
     mean = float(np.mean(Z))
     std = float(np.std(Z))
-    z_min = mean - 2.0 * std
-    z_max = mean + 2.0 * std
+    if z_min is None:
+        z_min = mean - 2.0 * std
+    if z_max is None:
+        z_max = mean + 2.0 * std
     if z_min == z_max:
-        z_max = z_min + 1.0
+        raise ValueError("z_min and z_max are equal, nothing to animate")
 
     fig = plt.figure(figsize=(8, 6))
     ax = fig.add_subplot(111, projection="3d")
@@ -196,15 +199,53 @@ def animate_3D(c, x, y, T, frame, interval_ms=100, frame_skip=10):
     ax.set_zlim(z_min, z_max)
     ax.set_title(f"Concentration at t = {times[0]:.2f}")
 
+    town_indices = None
+    if town is not None:
+        xmin, xmax, ymin, ymax = town
+        if xmin > xmax or ymin > ymax:
+            raise ValueError("town must be [xmin, xmax, ymin, ymax] with ordered bounds")
+        town_center_x = (xmin + xmax) / 2
+        town_center_y = (ymin + ymax) / 2
+        if not frame[0] <= town_center_x <= frame[1] or not frame[2] <= town_center_y <= frame[3]:
+            raise ValueError("town center must fall within the animation frame")
+        town_indices = (
+            int(np.argmin(np.abs(x_view - town_center_x))),
+            int(np.argmin(np.abs(y_view - town_center_y))),
+        )
+
     surface = [ax.plot_surface(X, Y, Z[0], cmap="viridis", vmin=z_min, vmax=z_max)]
+    town_marker = [None]
+
+    def draw_town_marker(frame_idx):
+        town_x_index, town_y_index = town_indices
+        marker_z = float(np.clip(Z[frame_idx, town_x_index, town_y_index], z_min, z_max))
+        return ax.scatter(
+            [x_view[town_x_index]],
+            [y_view[town_y_index]],
+            [marker_z],
+            color="red",
+            edgecolors="white",
+            linewidths=1,
+            marker="o",
+            s=70,
+            depthshade=False,
+        )
+
+    if town_indices is not None:
+        town_marker[0] = draw_town_marker(0)
 
     def update(frame_idx):
         surface[0].remove()
         surface[0] = ax.plot_surface(
             X, Y, Z[frame_idx], cmap="viridis", vmin=z_min, vmax=z_max
         )
+        artists = [surface[0]]
+        if town_marker[0] is not None:
+            town_marker[0].remove()
+            town_marker[0] = draw_town_marker(frame_idx)
+            artists.append(town_marker[0])
         ax.set_title(f"Concentration at t = {times[frame_idx]:.2f}")
-        return (surface[0],)
+        return tuple(artists)
 
     frame_indices = list(range(0, len(c), frame_skip))
     if frame_indices[-1] != len(c) - 1:
